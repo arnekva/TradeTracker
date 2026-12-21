@@ -6,6 +6,7 @@ Made for handing out food and water in a raid without trading the same player tw
 - Class-colored names, marked **Completed** or **Cancelled**, with how long ago
 - Orange **x2**/**x3** when you've completed more than one trade with the same player
 - Click a name to target that player
+- The row of your current target glows gold, so you see you already traded them
 - Only visible while there are trades in the list
 - Time window set in **Options > AddOns > Trade Tracker** (5 minutes by default)
 - Movable window; position and list are saved

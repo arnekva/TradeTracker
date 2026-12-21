@@ -2,6 +2,8 @@
 -- (5 by default, set in Options -> AddOns -> Trade Tracker), oldest first, class colored,
 -- with completed/cancelled. A player traded (completed) more than once gets an orange
 -- "x2"/"x3". The window only shows while the list has trades. Click a name to target them.
+-- The row of your current target glows gold (and the window border turns gold), so you see
+-- at a glance that you already traded the player you're about to trade.
 --
 -- Detection (same pattern as OneForAll on Forever): TRADE_SHOW names the partner (unit "NPC"),
 -- UI_INFO_MESSAGE ERR_TRADE_COMPLETE marks it completed; a trade that closes without that
@@ -47,6 +49,28 @@ local function windowSeconds()
 end
 
 -- Forever names are "First Surname"; the client may hand the surname where the realm goes.
+local function unitFullName(unit)
+	local name, second = UnitName(unit)
+	name, second = str(name), str(second)
+	if name and second then
+		return name .. " " .. second
+	end
+	return name
+end
+
+-- Same player? Tolerates one side missing the surname.
+local function sameName(a, b)
+	if not a or not b then
+		return false
+	end
+	if a == b then
+		return true
+	end
+	local fa, sa = a:match("^(%S+)%s*(.*)$")
+	local fb, sb = b:match("^(%S+)%s*(.*)$")
+	return fa == fb and (sa == "" or sb == "")
+end
+
 local function partner()
 	local name, second = UnitName("NPC")
 	name, second = str(name), str(second)
@@ -165,6 +189,25 @@ local function getRow(i)
 	local hl = row:CreateTexture(nil, "HIGHLIGHT")
 	hl:SetAllPoints()
 	hl:SetColorTexture(1, 1, 1, 0.12)
+	-- Target glow: gold tint plus a 2px gold border. Textures, so it can change in combat.
+	row.glow = {}
+	local fill = row:CreateTexture(nil, "BACKGROUND")
+	fill:SetAllPoints()
+	fill:SetColorTexture(1, 0.8, 0.2, 0.22)
+	table.insert(row.glow, fill)
+	for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
+		{ "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
+		local edge = row:CreateTexture(nil, "BORDER")
+		edge:SetColorTexture(1, 0.82, 0.2, 1)
+		edge:SetPoint(side[1])
+		edge:SetPoint(side[2])
+		if side[3] then edge:SetWidth(side[3]) end
+		if side[4] then edge:SetHeight(side[4]) end
+		table.insert(row.glow, edge)
+	end
+	for _, t in ipairs(row.glow) do
+		t:Hide()
+	end
 	row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	row.name:SetPoint("LEFT", 3, 0)
 	row.name:SetWidth(120)
@@ -189,6 +232,32 @@ local function getRow(i)
 	end)
 	rows[i] = row
 	return row
+end
+
+-- Glow the row(s) of the current target. Only textures and colors: safe in combat.
+local targetRows = 0
+local function updateHighlight()
+	local target = UnitExists("target") and UnitIsPlayer("target") and unitFullName("target") or nil
+	local traded = false
+	targetRows = 0
+	for _, row in ipairs(rows) do
+		local on = row:IsShown() and sameName(row.playerName, target)
+		for _, t in ipairs(row.glow) do
+			t:SetShown(on)
+		end
+		if on then
+			targetRows = targetRows + 1
+			traded = traded or row.completed
+		end
+	end
+	if frame.SetBackdropBorderColor then
+		if traded then
+			frame:SetBackdropBorderColor(1, 0.82, 0.2, 1)
+		else
+			frame:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+		end
+	end
+	return targetRows > 0
 end
 
 -- Ages only: safe in combat.
@@ -218,6 +287,7 @@ local function rebuild(show)
 	for i, t in ipairs(db.trades) do
 		local row = getRow(i)
 		row.playerName = t.name
+		row.completed = t.status == "completed"
 		local macro = targetMacro(t.name)
 		if row:GetAttribute("macrotext") ~= macro then
 			row:SetAttribute("macrotext", macro)
@@ -250,10 +320,21 @@ local function rebuild(show)
 		frame:Show()
 	end
 	updateAges()
+	updateHighlight()
 end
 
 local elapsed = 0
 frame:SetScript("OnUpdate", function(_, dt)
+	if targetRows > 0 then
+		local a = 0.55 + 0.45 * math.sin(GetTime() * 5)
+		for _, row in ipairs(rows) do
+			if row.glow[1]:IsShown() then
+				for _, t in ipairs(row.glow) do
+					t:SetAlpha(a)
+				end
+			end
+		end
+	end
 	elapsed = elapsed + dt
 	if elapsed < 1 then
 		return
@@ -352,6 +433,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:RegisterEvent("PLAYER_TARGET_CHANGED")
 for _, e in ipairs({ "TRADE_SHOW", "TRADE_ACCEPT_UPDATE", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
 	"TRADE_MONEY_CHANGED", "TRADE_CLOSED", "UI_INFO_MESSAGE", "UI_ERROR_MESSAGE" }) do
 	pcall(events.RegisterEvent, events, e)
@@ -375,7 +457,17 @@ events:SetScript("OnEvent", guard("event", function(_, event, a, b)
 	if not db then
 		return
 	end
-	if event == "PLAYER_REGEN_ENABLED" then
+	if event == "PLAYER_TARGET_CHANGED" then
+		-- Targeting someone already in the list brings the window back if you closed it.
+		if frame:IsShown() or InCombatLockdown() then
+			updateHighlight()
+		else
+			rebuild(false)
+			if updateHighlight() then
+				frame:Show()
+			end
+		end
+	elseif event == "PLAYER_REGEN_ENABLED" then
 		if dirty then
 			rebuild(true)
 		end

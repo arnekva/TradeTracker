@@ -2,7 +2,7 @@
 ## Title: Trade Tracker
 ## Notes: Small window listing who you traded recently (completed/cancelled), class colored. Click a name to target. Options > AddOns. /trt
 ## Author: Arne
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: TradeTrackerDB
 
 TradeTracker.lua
